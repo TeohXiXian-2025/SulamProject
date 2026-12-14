@@ -1572,9 +1572,10 @@ dialog form { padding: 24px; max-height: 88vh; overflow-y: auto; }
 
 /* Dish codes, sizes and size editor */
 .dish-code { display: inline-block; padding: 0 6px; margin-right: 2px; border-radius: 6px; background: #f2ebd9; border: 1px solid var(--line); font-size: 0.78em; font-weight: 800; color: var(--ink-2); vertical-align: 2px; }
-.dish-sizes { display: grid; gap: 2px; margin-top: 4px; font-size: 0.92rem; max-width: 420px; }
+/* Every price lines up at the right edge, the same size, with or without sizes. */
+.dish-sizes { display: grid; gap: 2px; margin-top: 4px; font-size: 0.92rem; }
 .dish-sizes > span { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.dish-sizes .price { white-space: nowrap; font-size: 1rem; }
+.dish .price, .item-card .price { font-size: 1.15rem; }
 .size-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px auto; gap: 6px; align-items: center; }
 .dish-days { font-size: 0.85rem; font-weight: 700; color: var(--jade); }
 .day-picks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
