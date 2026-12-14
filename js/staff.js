@@ -35,6 +35,8 @@ api.watchCentre((c) => {
   render();
 });
 api.onAuth(async (u) => {
+  // A customer's hidden guest login is not a staff login.
+  if (u?.anonymous) u = null;
   authSubs.forEach((f) => f());
   authSubs = [];
   Object.assign(S, { user: u, admins: undefined, owned: null, all: null });
@@ -601,7 +603,7 @@ function renderStallInfo(s) {
 function reviewHtml(r, s, canDelete) {
   return `<div class="card stack" style="gap:6px">
     ${s ? `<div class="row small"><span class="plate sm">${esc(s.number ?? '')}</span><b>${esc(pick(s))}</b></div>` : ''}
-    <div class="row"><b>${esc(r.name || '—')}</b><span class="stars">${stars(r.rating)}</span><span class="spacer"></span>
+    <div class="row"><b>${t('anonymousCustomer')}</b><span class="stars">${stars(r.rating)}</span><span class="spacer"></span>
       <span class="small muted">${new Date(r.createdAt).toLocaleDateString()}</span></div>
     ${r.text ? `<div>${esc(r.text)}</div>` : ''}
     ${canDelete ? `<button type="button" class="btn sm danger" style="align-self:flex-end" data-rdel="${esc(r.id)}" data-store="${esc(s?.id || '')}">${t('remove')}</button>` : ''}

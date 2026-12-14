@@ -14,7 +14,7 @@ document.body.classList.add('customer');
 
 const state = {
   centre: null, stores: null, user: null, openOnly: false, query: '',
-  storeId: null, items: null, reviews: null, draftRating: 0,
+  storeId: null, items: null, reviews: null, draftRating: 0, editingReview: null,
 };
 let unsubStore = [];
 let plan = null;
@@ -24,7 +24,7 @@ api.watchCentre((c) => { state.centre = c; render(); });
 api.watchStores((s) => { state.stores = s; render(); });
 api.onAuth((u) => {
   // Only greet after the customer signs in now, not when a saved login loads.
-  if (u && signingIn) toast(t('signedInAs', { x: displayName(u) }));
+  if (u && !u.anonymous && signingIn) toast(t('signedInAs', { x: displayName(u) }));
   signingIn = false;
   state.user = u;
   drawAccount();
@@ -217,7 +217,7 @@ function enterStore(id) {
 function leaveStore() {
   unsubStore.forEach((u) => u());
   unsubStore = [];
-  Object.assign(state, { storeId: null, items: null, reviews: null });
+  Object.assign(state, { storeId: null, items: null, reviews: null, editingReview: null });
 }
 
 function renderStore() {
@@ -407,7 +407,8 @@ function avatar(u) {
 function drawAccount() {
   const slot = $('#header-account');
   if (!slot) return;
-  const u = state.user;
+  // A hidden guest login counts as signed out here.
+  const u = state.user?.anonymous ? null : state.user;
   slot.innerHTML = u ? `<details class="account-menu">
       <summary aria-label="${esc(t('signedInAs', { x: u.email }))}">${avatar(u)}<span class="account-name">${esc(displayName(u))}</span></summary>
       <div class="account-pop">
@@ -455,23 +456,25 @@ function starsInput(rating) {
   </div>`;
 }
 
+// Reviews are anonymous and need no sign-in. The phone keeps a hidden guest
+// login, so its own reviews can be edited or deleted; signing in with Google
+// keeps them across phones.
+const isMine = (r) => !!state.user && (r.uid ? r.uid === state.user.uid : r.id === state.user.uid);
+
 function reviewsHtml() {
   const reviews = state.reviews || [];
   const avg = reviews.length ? reviews.reduce((a, r) => a + r.rating, 0) / reviews.length : 0;
-  const mine = state.user && reviews.find((r) => r.id === state.user.uid);
-  const rating = state.draftRating || mine?.rating || 0;
-  const form = state.user
-    ? `<div class="card stack review-form-card">
-        <div class="posting-as small muted">${t('postingAs', { x: `<b>${esc(displayName(state.user))}</b>` })} ·
-          <button type="button" class="link-btn" data-signout>${t('notYou')}</button></div>
-        <b>${mine ? t('yourReview') : t('writeReview')}</b>
-        ${starsInput(rating)}
-        <textarea id="rv-text" maxlength="${REVIEW_MAX}" placeholder="${esc(t('reviewPlaceholder'))}">${esc(mine?.text || '')}</textarea>
-        <div class="char-count" id="rv-count" aria-live="polite"></div>
-        <button type="button" class="btn red" id="rv-save">${t('submit')}</button>
-        ${mine ? `<button type="button" class="btn sm danger" id="rv-del">${t('deleteMyReview')}</button>` : ''}
-      </div>`
-    : `<div class="review-signin-card"><button type="button" class="btn red block" id="rv-in">${t('writeReview')}</button></div>`;
+  const editing = reviews.find((r) => r.id === state.editingReview);
+  const rating = state.draftRating || editing?.rating || 0;
+  const form = `<div class="card stack review-form-card" id="rv-form">
+      <b>${editing ? t('editReview') : t('writeReview')}</b>
+      <div class="small muted">${t('reviewAnonymousNote')}</div>
+      ${starsInput(rating)}
+      <textarea id="rv-text" maxlength="${REVIEW_MAX}" placeholder="${esc(t('reviewPlaceholder'))}">${esc(editing?.text || '')}</textarea>
+      <div class="char-count" id="rv-count" aria-live="polite"></div>
+      <button type="button" class="btn red" id="rv-save">${editing ? t('save') : t('submit')}</button>
+      ${editing ? `<button type="button" class="btn sm" id="rv-cancel">${t('cancel')}</button>` : ''}
+    </div>`;
   return `<div class="section-title">${t('reviews')}</div>
     <div class="card stack reviews-card">
       ${reviews.length ? `<div class="row reviews-score-summary">
@@ -482,24 +485,23 @@ function reviewsHtml() {
       <div class="reviews-list">
         ${reviews.length ? reviews.map((r) => `<div class="review">
           <div class="row review-header">
-            <b>${esc(r.name || '—')}</b>
+            <b>${t('anonymousCustomer')}${isMine(r) ? ` <span class="small muted">· ${t('yourReview')}</span>` : ''}</b>
             <span class="stars">${stars(r.rating)}</span>
             <span class="spacer"></span>
             <span class="small muted">${new Date(r.createdAt).toLocaleDateString()}</span>
           </div>
           ${r.text ? `<div class="review-text">${esc(r.text)}</div>` : ''}
+          ${isMine(r) ? `<div class="row" style="gap:8px;margin-top:6px">
+            <button type="button" class="btn sm" data-rv-edit="${esc(r.id)}">${t('edit')}</button>
+            <button type="button" class="btn sm danger" data-rv-del="${esc(r.id)}">${t('delete')}</button></div>` : ''}
         </div>`).join('') : `<p class="muted" style="margin:10px 0 0">${t('noReviews')}</p>`}
       </div>
     </div>`;
 }
 
 function bindReviews(s) {
-  $('#rv-in')?.addEventListener('click', (e) => {
-    e.currentTarget.textContent = t('signInToReview');
-    signInCustomer();
-  });
+  const editing = () => state.reviews?.find((r) => r.id === state.editingReview);
   // Stars light up from the first one to the one pointed at or tapped.
-  const mineRating = () => state.reviews?.find((r) => r.id === state.user?.uid)?.rating || 0;
   const showStars = (n) => {
     document.querySelectorAll('[data-star]').forEach((x) => x.classList.toggle('on', Number(x.dataset.star) <= n));
     const word = $('#star-word');
@@ -509,7 +511,7 @@ function bindReviews(s) {
     b.onclick = () => { state.draftRating = Number(b.dataset.star); showStars(state.draftRating); };
     b.onpointerenter = (e) => { if (e.pointerType === 'mouse') showStars(Number(b.dataset.star)); };
   });
-  $('.star-input')?.addEventListener('pointerleave', () => showStars(state.draftRating || mineRating()));
+  $('.star-input')?.addEventListener('pointerleave', () => showStars(state.draftRating || editing()?.rating || 0));
   const text = $('#rv-text');
   const count = () => {
     const n = text.value.length;
@@ -519,27 +521,47 @@ function bindReviews(s) {
     el.classList.toggle('full', n >= REVIEW_MAX);
   };
   if (text) { text.addEventListener('input', count); count(); }
+  const reset = () => {
+    state.draftRating = 0;
+    state.editingReview = null;
+    if ($('#rv-text')) $('#rv-text').value = '';
+    renderPage(true);
+  };
   $('#rv-save')?.addEventListener('click', async (e) => {
-    const mine = state.reviews?.find((r) => r.id === state.user.uid);
-    const rating = state.draftRating || mine?.rating || 0;
+    const old = editing();
+    const rating = state.draftRating || old?.rating || 0;
     if (!rating) { toast(t('ratingRequired'), 'error'); return; }
+    const review = { rating, text: $('#rv-text').value.trim().slice(0, REVIEW_MAX) };
     e.currentTarget.disabled = true;
     try {
-      await api.saveReview(s.id, state.user, { rating, text: $('#rv-text').value.trim().slice(0, REVIEW_MAX) });
-      state.draftRating = 0;
+      if (old) await api.updateReview(s.id, old.id, review);
+      else await api.addReview(s.id, state.user || await api.ensureGuest(), review);
       toast(t('reviewSaved'));
+      reset();
     } catch (err) {
       toast(errorText(err), 'error');
       e.currentTarget.disabled = false;
     }
   });
-  $('#rv-del')?.addEventListener('click', async () => {
-    if (!confirm(t('confirmDelete', { x: t('yourReview') }))) return;
-    try {
-      await api.deleteReview(s.id, state.user.uid);
+  $('#rv-cancel')?.addEventListener('click', reset);
+  document.querySelectorAll('[data-rv-edit]').forEach((b) => {
+    b.onclick = () => {
+      state.editingReview = b.dataset.rvEdit;
       state.draftRating = 0;
-      toast(t('reviewDeleted'));
-    } catch (err) { toast(errorText(err), 'error'); }
+      if ($('#rv-text')) $('#rv-text').value = editing()?.text || '';
+      renderPage(true);
+      $('#rv-form')?.scrollIntoView({ block: 'center' });
+    };
+  });
+  document.querySelectorAll('[data-rv-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm(t('confirmDelete', { x: t('yourReview') }))) return;
+      try {
+        await api.deleteReview(s.id, b.dataset.rvDel);
+        if (state.editingReview === b.dataset.rvDel) reset();
+        toast(t('reviewDeleted'));
+      } catch (err) { toast(errorText(err), 'error'); }
+    };
   });
 }
 

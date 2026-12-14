@@ -57,22 +57,41 @@ async function firebaseApi(config) {
   const millis = (v) => (v?.toMillis ? v.toMillis() : v || Date.now());
   const mapUser = (u) => u && {
     uid: u.uid, email: lower(u.email), name: u.displayName || '', photo: u.photoURL || '', verified: u.emailVerified,
-    provider: u.providerData[0]?.providerId,
+    provider: u.providerData[0]?.providerId, anonymous: !!u.isAnonymous,
   };
   const randomPassword = () => Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => b.toString(16).padStart(2, '0')).join('');
   const onErr = (e) => console.error(e);
+  const authCbs = new Set();
 
   return {
-    onAuth: (cb) => A.onAuthStateChanged(auth, (u) => cb(mapUser(u))),
+    onAuth(cb) {
+      authCbs.add(cb);
+      const un = A.onAuthStateChanged(auth, (u) => cb(mapUser(u)));
+      return () => { authCbs.delete(cb); un(); };
+    },
+    // A hidden guest login (Firebase anonymous auth) so customers can review
+    // without signing in and still edit or delete their reviews on this phone.
+    async ensureGuest() {
+      if (!auth.currentUser) await A.signInAnonymously(auth);
+      return mapUser(auth.currentUser);
+    },
     // Always show the Google account chooser so a shared computer can switch
     // accounts. Falls back to a full-page sign-in if the popup is blocked.
+    // A guest is upgraded to the Google account so their reviews stay theirs.
     async signInGoogle() {
       const p = new A.GoogleAuthProvider();
       p.setCustomParameters({ prompt: 'select_account' });
+      const guest = auth.currentUser?.isAnonymous ? auth.currentUser : null;
       try {
-        await A.signInWithPopup(auth, p);
+        if (guest) {
+          await A.linkWithPopup(guest, p);
+          authCbs.forEach((cb) => cb(mapUser(auth.currentUser)));
+        } else {
+          await A.signInWithPopup(auth, p);
+        }
       } catch (e) {
-        if (e.code === 'auth/popup-blocked') await A.signInWithRedirect(auth, p);
+        if (e.code === 'auth/credential-already-in-use') await A.signInWithCredential(auth, A.GoogleAuthProvider.credentialFromError(e));
+        else if (e.code === 'auth/popup-blocked') await (guest ? A.linkWithRedirect(guest, p) : A.signInWithRedirect(auth, p));
         else if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') throw e;
       }
     },
@@ -169,10 +188,12 @@ async function firebaseApi(config) {
       }))),
       onErr,
     ),
-    saveReview: (storeId, user, { rating, text }) => F.setDoc(F.doc(db, 'stores', storeId, 'reviews', user.uid), {
-      rating, text, name: (user.name || 'Customer').slice(0, 60), createdAt: F.serverTimestamp(),
+    // Reviews are anonymous: no name is stored, only the login id that may edit it.
+    addReview: (storeId, user, { rating, text }) => F.addDoc(F.collection(db, 'stores', storeId, 'reviews'), {
+      rating, text, uid: user.uid, createdAt: F.serverTimestamp(),
     }),
-    deleteReview: (storeId, reviewUid) => F.deleteDoc(F.doc(db, 'stores', storeId, 'reviews', reviewUid)),
+    updateReview: (storeId, reviewId, { rating, text }) => F.updateDoc(F.doc(db, 'stores', storeId, 'reviews', reviewId), { rating, text }),
+    deleteReview: (storeId, reviewId) => F.deleteDoc(F.doc(db, 'stores', storeId, 'reviews', reviewId)),
   };
 }
 
