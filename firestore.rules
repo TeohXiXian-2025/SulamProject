@@ -4,7 +4,7 @@ rules_version = '2';
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 //
 //   Everyone (no login) : read stalls, menus, reviews, centre info
-//   Google-signed-in    : write / delete ONE review per stall (their own)
+//   Anyone (guest login): write anonymous reviews; edit / delete their own
 //   Stall owner         : edit their own stall's info, status, hours, menu
 //   Admin               : everything (emails listed in config/admins)
 service cloud.firestore {
@@ -38,6 +38,10 @@ service cloud.firestore {
     }
     function ownsStore(storeId) {
       return owns(get(/databases/$(database)/documents/stores/$(storeId)).data);
+    }
+    function validReview(d) {
+      return d.rating is int && d.rating >= 1 && d.rating <= 5
+        && d.text is string && d.text.size() <= 500;
     }
     function smallPhoto(data) {
       return !('photo' in data) || (data.photo is string && data.photo.size() < 150000);
@@ -80,21 +84,21 @@ service cloud.firestore {
           && request.resource.data.name.size() <= 80;
       }
 
-      // Review document id = the reviewer's user id, so one review each.
-      match /reviews/{reviewerId} {
+      // Anonymous reviews, any number per person. `uid` is the login (often a
+      // hidden guest login) that may edit or delete it; older reviews used the
+      // reviewer's id as the document id instead.
+      match /reviews/{reviewId} {
         allow read: if true;
-        allow create, update: if signedIn()
-          && request.auth.uid == reviewerId
-          && request.resource.data.keys().hasOnly(['rating', 'text', 'name', 'createdAt'])
-          && request.resource.data.rating is int
-          && request.resource.data.rating >= 1
-          && request.resource.data.rating <= 5
-          && request.resource.data.text is string
-          && request.resource.data.text.size() <= 500
-          && request.resource.data.name is string
-          && request.resource.data.name.size() <= 60
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['rating', 'text', 'uid', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && validReview(request.resource.data)
           && request.resource.data.createdAt == request.time;
-        allow delete: if signedIn() && (request.auth.uid == reviewerId || isAdmin());
+        allow update: if signedIn()
+          && resource.data.get('uid', reviewId) == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'text'])
+          && validReview(request.resource.data);
+        allow delete: if signedIn() && (resource.data.get('uid', reviewId) == request.auth.uid || isAdmin());
       }
     }
   }

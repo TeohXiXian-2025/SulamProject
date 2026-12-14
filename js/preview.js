@@ -110,7 +110,13 @@ export function previewApi() {
     async signInGoogle() {
       const email = window.prompt('Preview: type any Gmail to pretend to sign in with Google.\nManager account: ' + MANAGER, MANAGER);
       if (!email) return;
-      setUser({ uid: `g-${lower(email)}`, email: lower(email), name: email.split('@')[0], verified: true, provider: 'google.com' });
+      // Like the real site, a guest keeps their id (and reviews) when signing in.
+      const uid = user?.anonymous ? user.uid : `g-${lower(email)}`;
+      setUser({ uid, email: lower(email), name: email.split('@')[0], verified: true, provider: 'google.com', anonymous: false });
+    },
+    async ensureGuest() {
+      if (!user) setUser({ uid: `guest-${newId()}`, email: '', name: '', verified: false, provider: 'anonymous', anonymous: true });
+      return user;
     },
     async signInEmail(email, pw) {
       const acc = db.accounts[lower(email)];
@@ -184,14 +190,21 @@ export function previewApi() {
 
     watchReviews: (storeId, cb) => watch(() => Object.entries(db.reviews[storeId] || {})
       .map(([id, r]) => ({ id, ...r })).sort((a, b) => b.createdAt - a.createdAt), cb),
-    async saveReview(storeId, u, { rating, text }) {
-      if (!user || user.uid !== u.uid) throw fail('permission-denied', 'Please sign in');
-      (db.reviews[storeId] ??= {})[u.uid] = { rating, text, name: u.name || 'Customer', createdAt: Date.now() };
+    async addReview(storeId, u, { rating, text }) {
+      if (!user || user.uid !== u.uid) throw fail('permission-denied', 'Missing or insufficient permissions.');
+      (db.reviews[storeId] ??= {})[`r-${newId()}`] = { rating, text, uid: u.uid, createdAt: Date.now() };
       persist();
     },
-    async deleteReview(storeId, reviewUid) {
-      if (!user || (user.uid !== reviewUid && !isAdmin())) throw fail('permission-denied', 'Not allowed');
-      delete db.reviews[storeId]?.[reviewUid];
+    async updateReview(storeId, id, { rating, text }) {
+      const r = db.reviews[storeId]?.[id];
+      if (!r || !user || (r.uid || id) !== user.uid) throw fail('permission-denied', 'Missing or insufficient permissions.');
+      Object.assign(r, { rating, text });
+      persist();
+    },
+    async deleteReview(storeId, id) {
+      const r = db.reviews[storeId]?.[id];
+      if (!r || !user || ((r.uid || id) !== user.uid && !isAdmin())) throw fail('permission-denied', 'Not allowed');
+      delete db.reviews[storeId][id];
       persist();
     },
   };
